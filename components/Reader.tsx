@@ -46,13 +46,24 @@ const PAGE_WIDTH = BASE_WIDTH / 2;
 
 const Reader: React.FC<ReaderProps> = ({ book, onExit, user }) => {
   // --- State ---
-  const [settings, setSettings] = useState<ReaderSettings>({
-    voiceName: '',
-    speed: 1.0,
-    pitch: 1.0,
-    theme: ThemeMode.SEPIA,
-    brightness: 1.0,
-    fontSize: 20
+  const [settings, setSettings] = useState<ReaderSettings>(() => {
+    // Load settings from localStorage
+    const saved = localStorage.getItem(`reader-settings-${book.fileName}`);
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch (e) {
+        console.error("Failed to load settings", e);
+      }
+    }
+    return {
+      voiceName: '',
+      speed: 1.0,
+      pitch: 1.0,
+      theme: ThemeMode.SEPIA,
+      brightness: 1.0,
+      fontSize: 20
+    };
   });
 
   const [tempSettings, setTempSettings] = useState<ReaderSettings>(settings);
@@ -95,6 +106,10 @@ const Reader: React.FC<ReaderProps> = ({ book, onExit, user }) => {
   // Immersive Mode Ref/State
   const [immersiveMode, setImmersiveMode] = useState(false);
   const mouseTimer = useRef<number | null>(null);
+
+  // Mobile Controls Visibility
+  const [showControls, setShowControls] = useState(true);
+  const controlsTimer = useRef<number | null>(null);
 
   // --- Initialization ---
 
@@ -373,9 +388,20 @@ const Reader: React.FC<ReaderProps> = ({ book, onExit, user }) => {
 
   // --- Immersive Mode & Shortcuts ---
   useEffect(() => {
-    const handleMouseMove = () => {
+    const handleInteraction = () => {
       setImmersiveMode(false);
+      setShowControls(true);
+
       if (mouseTimer.current) clearTimeout(mouseTimer.current);
+      if (controlsTimer.current) clearTimeout(controlsTimer.current);
+
+      // Hide controls after 3 seconds of inactivity
+      controlsTimer.current = window.setTimeout(() => {
+        if (!showSettings && !showBookmarks && !showSearch && !playback.isPlaying) {
+          setShowControls(false);
+        }
+      }, 3000);
+
       mouseTimer.current = window.setTimeout(() => {
         if (!showSettings && !showBookmarks && !showSearch) {
           setImmersiveMode(true);
@@ -386,12 +412,6 @@ const Reader: React.FC<ReaderProps> = ({ book, onExit, user }) => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space') {
         e.preventDefault();
-        // We need to call the current handleTogglePlay. 
-        // Ideally should be stable or generic.
-        // Using a hidden button click or dispatching event is hacky.
-        // Best is to have `handleTogglePlay` in dependencies or use ref.
-        // For now, simpler: check state via ref? No.
-        // Let's just use the function in scope. Effect will re-run when playback changes.
         if (playback.isPlaying) {
           stopSpeaking();
           setPlayback(p => ({ ...p, isPlaying: false }));
@@ -400,7 +420,6 @@ const Reader: React.FC<ReaderProps> = ({ book, onExit, user }) => {
         }
 
       } else if (e.code === 'ArrowRight') {
-        // Logic duplicated from handleNextPage to avoid dependency cycle or complex callback
         if (!isFlipping && displayedSpread < pages.length - 2) {
           stopSpeaking();
           setPlayback(p => ({ ...p, isPlaying: false }));
@@ -426,17 +445,20 @@ const Reader: React.FC<ReaderProps> = ({ book, onExit, user }) => {
       }
     };
 
-    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mousemove', handleInteraction);
+    window.addEventListener('touchstart', handleInteraction);
     window.addEventListener('keydown', handleKeyDown);
 
-    handleMouseMove();
+    handleInteraction();
 
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mousemove', handleInteraction);
+      window.removeEventListener('touchstart', handleInteraction);
       window.removeEventListener('keydown', handleKeyDown);
       if (mouseTimer.current) clearTimeout(mouseTimer.current);
+      if (controlsTimer.current) clearTimeout(controlsTimer.current);
     };
-  }, [playback.isPlaying, showSettings, showBookmarks, showSearch, displayedSpread, pages.length, isFlipping, playback.currentChunkIndex]); // Extensive deps to capture state
+  }, [playback.isPlaying, showSettings, showBookmarks, showSearch, displayedSpread, pages.length, isFlipping]);
 
 
   // --- Analytics ---
@@ -480,6 +502,8 @@ const Reader: React.FC<ReaderProps> = ({ book, onExit, user }) => {
 
   const applySettings = () => {
     setSettings(tempSettings);
+    // Save to localStorage
+    localStorage.setItem(`reader-settings-${book.fileName}`, JSON.stringify(tempSettings));
     setShowSettings(false);
     if (playback.isPlaying) {
       stopSpeaking();
@@ -604,20 +628,20 @@ const Reader: React.FC<ReaderProps> = ({ book, onExit, user }) => {
     <div className={`fixed inset-0 flex flex-col items-center justify-center overflow-hidden transition-colors duration-700 ${currentTheme.bg} ${immersiveMode ? 'cursor-none' : ''}`}>
 
       {/* --- Top Control Bar --- */}
-      <div className={`absolute top-0 w-full p-3 md:p-6 flex justify-between items-center z-50 transition-opacity duration-500 ${settings.theme === ThemeMode.DARK ? 'text-white' : 'text-slate-800'} ${immersiveMode ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
-        <button onClick={handleExit} className="flex items-center gap-2 px-4 py-2 rounded-full hover:bg-black/5 transition backdrop-blur-sm shadow-sm border border-black/5 bg-white/10">
+      <div className={`absolute top-0 w-full p-3 md:p-6 flex justify-between items-center z-50 transition-opacity duration-500 ${settings.theme === ThemeMode.DARK ? 'text-white' : 'text-slate-800'} ${(immersiveMode || !showControls) ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
+        <button onClick={handleExit} className="flex items-center gap-2 px-3 md:px-4 py-2 rounded-full hover:bg-black/5 transition backdrop-blur-sm shadow-sm border border-black/5 bg-white/10">
           <ChevronLeft size={20} /> <span className="font-medium hidden sm:inline">Library</span>
         </button>
 
         <div className="flex gap-2">
-          <button onClick={() => setShowSearch(!showSearch)} className={`p-3 rounded-full hover:bg-black/5 transition backdrop-blur-sm ${showSearch ? 'bg-black/10' : ''}`}>
+          <button onClick={() => setShowSearch(!showSearch)} className={`p-2 md:p-3 rounded-full hover:bg-black/5 transition backdrop-blur-sm ${showSearch ? 'bg-black/10' : ''}`}>
             <Search size={20} />
           </button>
-          <button onClick={() => setShowBookmarks(!showBookmarks)} className="p-3 rounded-full hover:bg-black/5 transition backdrop-blur-sm relative">
+          <button onClick={() => setShowBookmarks(!showBookmarks)} className="p-2 md:p-3 rounded-full hover:bg-black/5 transition backdrop-blur-sm relative">
             <BookmarkIcon size={20} />
-            {bookmarks.length > 0 && <span className="absolute top-2 right-2 w-2 h-2 bg-red-500 rounded-full"></span>}
+            {bookmarks.length > 0 && <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full"></span>}
           </button>
-          <button onClick={() => setShowSettings(!showSettings)} className="p-3 rounded-full hover:bg-black/5 transition backdrop-blur-sm">
+          <button onClick={() => setShowSettings(!showSettings)} className="p-2 md:p-3 rounded-full hover:bg-black/5 transition backdrop-blur-sm">
             <SettingsIcon size={20} />
           </button>
         </div>
@@ -625,7 +649,7 @@ const Reader: React.FC<ReaderProps> = ({ book, onExit, user }) => {
 
       {/* --- Search Panel --- */}
       {showSearch && (
-        <div className="absolute top-20 right-4 w-80 bg-white/95 backdrop-blur shadow-2xl rounded-2xl z-[60] p-4 animate-[slideIn_0.2s_ease-out]">
+        <div className="absolute top-16 md:top-20 right-2 md:right-4 w-[calc(100vw-1rem)] md:w-80 max-w-md bg-white/95 backdrop-blur shadow-2xl rounded-2xl z-[60] p-4 animate-[slideIn_0.2s_ease-out]">
           <form onSubmit={handleSearch} className="flex gap-2 mb-4">
             <input
               autoFocus
@@ -775,28 +799,28 @@ const Reader: React.FC<ReaderProps> = ({ book, onExit, user }) => {
       </div>
 
       {/* --- Controls Footer (Floating) --- */}
-      <div className={`fixed bottom-6 md:bottom-8 flex items-center gap-3 md:gap-4 px-4 md:px-6 py-3 md:py-4 bg-black/80 backdrop-blur-md rounded-full shadow-2xl z-50 border border-white/10 text-white transition-all duration-500 hover:scale-105 ${immersiveMode ? 'translate-y-24 opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'}`}>
+      <div className={`fixed bottom-4 md:bottom-8 flex items-center gap-2 md:gap-4 px-3 md:px-6 py-2 md:py-4 bg-black/80 backdrop-blur-md rounded-full shadow-2xl z-50 border border-white/10 text-white transition-all duration-500 hover:scale-105 ${(immersiveMode || !showControls) ? 'translate-y-24 opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'}`}>
         <button
           onClick={() => handlePrevPage(true)}
           disabled={isFlipping || displayedSpread === 0}
           className="p-2 hover:bg-white/10 rounded-full disabled:opacity-30 transition"
           title="Previous Page"
         >
-          <ChevronLeft size={20} className="md:w-6 md:h-6" />
+          <ChevronLeft size={18} className="md:w-5 md:h-5" />
         </button>
 
         <div className="h-6 w-px bg-white/20 mx-1"></div>
 
         <button onClick={() => playChunk(Math.max(0, playback.currentChunkIndex - 1))} className="hover:text-amber-400 transition" title="Previous Sentence">
-          <RotateCcw size={18} className="md:w-5 md:h-5" />
+          <RotateCcw size={16} className="md:w-5 md:h-5" />
         </button>
 
-        <button onClick={handleTogglePlay} className="w-12 h-12 md:w-14 md:h-14 bg-white text-black rounded-full flex items-center justify-center hover:bg-amber-400 transition-colors shadow-lg mx-1 md:mx-2">
-          {playback.isPlaying ? <Pause size={20} fill="currentColor" className="md:w-6 md:h-6" /> : <Play size={20} fill="currentColor" className="ml-1 md:w-6 md:h-6" />}
+        <button onClick={handleTogglePlay} className="w-10 h-10 md:w-14 md:h-14 bg-white text-black rounded-full flex items-center justify-center hover:bg-amber-400 transition-colors shadow-lg mx-1 md:mx-2">
+          {playback.isPlaying ? <Pause size={18} fill="currentColor" className="md:w-6 md:h-6" /> : <Play size={18} fill="currentColor" className="ml-0.5 md:ml-1 md:w-6 md:h-6" />}
         </button>
 
-        <button onClick={() => setShowGoToPage(true)} className="flex flex-col items-center hover:text-amber-400 transition group min-w-[50px] md:min-w-[60px]">
-          <span className="text-[10px] font-bold text-white/70 group-hover:text-amber-400">PAGE</span>
+        <button onClick={() => setShowGoToPage(true)} className="flex flex-col items-center hover:text-amber-400 transition group min-w-[45px] md:min-w-[60px]">
+          <span className="text-[9px] md:text-[10px] font-bold text-white/70 group-hover:text-amber-400">PAGE</span>
           <span className="text-xs md:text-sm font-mono">{displayedSpread + 1} / {pages.length}</span>
         </button>
 
@@ -808,34 +832,38 @@ const Reader: React.FC<ReaderProps> = ({ book, onExit, user }) => {
           className="p-2 hover:bg-white/10 rounded-full disabled:opacity-30 transition"
           title="Next Page"
         >
-          <ChevronRight size={20} className="md:w-6 md:h-6" />
+          <ChevronRight size={18} className="md:w-5 md:h-5" />
         </button>
       </div>
 
       {/* --- Settings Panel --- */}
       {showSettings && (
-        <div className="fixed inset-y-0 right-0 w-80 bg-white/95 backdrop-blur shadow-2xl z-[100] p-6 flex flex-col gap-6 transform transition-transform animate-[slideIn_0.3s_ease-out] overflow-y-auto">
-          <div className="flex justify-between items-center pb-4 border-b border-slate-100">
-            <h2 className="text-xl font-bold text-slate-900 font-serif">Preferences</h2>
-            <button onClick={() => setShowSettings(false)} className="p-2 hover:bg-slate-100 rounded-full"><X size={20} /></button>
+        <div className="fixed inset-y-0 right-0 w-full md:w-96 lg:w-[400px] bg-white/95 backdrop-blur shadow-2xl z-[100] p-4 md:p-6 flex flex-col gap-4 md:gap-6 transform transition-transform animate-[slideIn_0.3s_ease-out] overflow-y-auto">
+          <div className="flex justify-between items-center pb-3 md:pb-4 border-b border-slate-100">
+            <h2 className="text-lg md:text-xl font-bold text-slate-900 font-serif">Preferences</h2>
+            <button onClick={() => setShowSettings(false)} className="p-2 hover:bg-slate-100 rounded-full">
+              <X size={20} />
+            </button>
           </div>
 
           {/* Voice Selection */}
-          <div className="space-y-3">
-            <label className="text-sm font-semibold text-slate-500">Narrator</label>
+          <div className="space-y-2 md:space-y-3">
+            <label className="text-sm font-semibold text-slate-500">Narrator Voice</label>
             <select
               className="w-full p-3 bg-slate-100 rounded-xl text-sm border-none focus:ring-2 focus:ring-amber-500 outline-none text-slate-800"
               value={tempSettings.voiceName}
               onChange={(e) => setTempSettings({ ...tempSettings, voiceName: e.target.value })}
             >
+              {availableVoices.length === 0 && <option>Loading voices...</option>}
               {availableVoices.map(v => (
                 <option key={v.name} value={v.name}>{v.name} ({v.lang})</option>
               ))}
             </select>
+            <p className="text-xs text-slate-400">Choose your preferred narrator voice</p>
           </div>
 
           {/* Font Size */}
-          <div className="space-y-3">
+          <div className="space-y-2 md:space-y-3">
             <div className="flex justify-between text-sm font-semibold text-slate-500">
               <span>Font Size</span>
               <span>{tempSettings.fontSize}px</span>
@@ -849,46 +877,47 @@ const Reader: React.FC<ReaderProps> = ({ book, onExit, user }) => {
           </div>
 
           {/* Speed & Pitch */}
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3 md:gap-4">
+            <div className="space-y-2 md:space-y-3">
               <div className="text-sm font-semibold text-slate-500">Speed: {tempSettings.speed}x</div>
               <input
                 type="range" min="0.5" max="2" step="0.1"
                 value={tempSettings.speed}
                 onChange={(e) => setTempSettings({ ...tempSettings, speed: Number(e.target.value) })}
-                className="w-full accent-amber-600 h-2 bg-slate-200 rounded-lg appearance-none"
+                className="w-full accent-amber-600 h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer"
               />
             </div>
-            <div className="space-y-3">
+            <div className="space-y-2 md:space-y-3">
               <div className="text-sm font-semibold text-slate-500">Pitch: {tempSettings.pitch}</div>
               <input
                 type="range" min="0.5" max="2" step="0.1"
                 value={tempSettings.pitch}
                 onChange={(e) => setTempSettings({ ...tempSettings, pitch: Number(e.target.value) })}
-                className="w-full accent-amber-600 h-2 bg-slate-200 rounded-lg appearance-none"
+                className="w-full accent-amber-600 h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer"
               />
             </div>
           </div>
 
           {/* Themes */}
-          <div className="space-y-3">
-            <label className="text-sm font-semibold text-slate-500">Theme</label>
+          <div className="space-y-2 md:space-y-3">
+            <label className="text-sm font-semibold text-slate-500">Reading Theme</label>
             <div className="grid grid-cols-4 gap-2">
               {[ThemeMode.LIGHT, ThemeMode.SEPIA, ThemeMode.DARK, ThemeMode.SLATE].map(t => (
                 <button
                   key={t}
                   onClick={() => setTempSettings({ ...tempSettings, theme: t })}
-                  className={`h-10 rounded-lg border-2 transition ${tempSettings.theme === t ? 'border-amber-500 scale-105' : 'border-transparent hover:border-slate-300'} ${t === ThemeMode.LIGHT ? 'bg-white border-slate-200' : t === ThemeMode.SEPIA ? 'bg-[#f5f1e8]' : t === ThemeMode.DARK ? 'bg-[#2a2a2a]' : 'bg-[#334155]'}`}
+                  className={`h-12 md:h-10 rounded-lg border-2 transition ${tempSettings.theme === t ? 'border-amber-500 scale-105' : 'border-transparent hover:border-slate-300'} ${t === ThemeMode.LIGHT ? 'bg-white border-slate-200' : t === ThemeMode.SEPIA ? 'bg-[#f5f1e8]' : t === ThemeMode.DARK ? 'bg-[#2a2a2a]' : 'bg-[#334155]'}`}
+                  title={t}
                 />
               ))}
             </div>
           </div>
 
           {/* Apply Button */}
-          <div className="pt-4 mt-auto">
+          <div className="pt-3 md:pt-4 mt-auto sticky bottom-0 bg-white/95 backdrop-blur">
             <button
               onClick={applySettings}
-              className="w-full py-3 bg-amber-600 text-white rounded-xl font-bold shadow-lg shadow-amber-600/20 hover:bg-amber-700 active:scale-95 transition flex items-center justify-center gap-2"
+              className="w-full py-3 md:py-3 bg-amber-600 text-white rounded-xl font-bold shadow-lg shadow-amber-600/20 hover:bg-amber-700 active:scale-95 transition flex items-center justify-center gap-2"
             >
               <Check size={18} /> Apply Changes
             </button>
@@ -898,9 +927,9 @@ const Reader: React.FC<ReaderProps> = ({ book, onExit, user }) => {
 
       {/* --- Bookmarks Panel --- */}
       {showBookmarks && (
-        <div className="fixed inset-y-0 left-0 w-80 bg-white/95 backdrop-blur shadow-2xl z-[100] p-6 flex flex-col gap-6 transform transition-transform animate-[slideInLeft_0.3s_ease-out]">
+        <div className="fixed inset-y-0 left-0 w-full md:w-96 lg:w-[400px] bg-white/95 backdrop-blur shadow-2xl z-[100] p-4 md:p-6 flex flex-col gap-4 md:gap-6 transform transition-transform animate-[slideInLeft_0.3s_ease-out]">
           <div className="flex justify-between items-center">
-            <h2 className="text-xl font-bold text-slate-900 font-serif">Bookmarks</h2>
+            <h2 className="text-lg md:text-xl font-bold text-slate-900 font-serif">Bookmarks</h2>
             <button onClick={() => setShowBookmarks(false)} className="p-2 hover:bg-slate-100 rounded-full"><X size={20} /></button>
           </div>
 
@@ -950,3 +979,4 @@ const Reader: React.FC<ReaderProps> = ({ book, onExit, user }) => {
 };
 
 export default Reader;
+
